@@ -1,0 +1,65 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  --bg-void: #060608;
+  --bg-elevated: #0e0f12;
+  --border-hairline: rgba(255, 255, 255, 0.07);
+  --border-hairline-strong: rgba(255, 255, 255, 0.14);
+
+  --signal-protein: #e2f1ff;
+  --signal-carbs: #f5a623;
+  --signal-fats: #a78bfa;
+  --signal-optimal: #10b981;
+  --signal-critical: #ef4444;
+}
+
+@layer base {
+  html,
+  body {
+    background-color: var(--bg-void);
+    color: #f4f6fa;
+    font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+    -webkit-font-smoothing: antialiased;
+    color-scheme: dark;
+  }
+
+  ::-webkit-scrollbar {
+    width: 6px;
+    height: 6px;
+  }
+  ::-webkit-scrollbar-track {
+    background: var(--bg-void);
+  }
+  ::-webkit-scrollbar-thumb {
+    background: rgba(255, 255, 255, 0.12);
+    border-radius: 9999px;
+  }
+}
+
+@layer components {
+  .obsidian-panel {
+    background: linear-gradient(
+      180deg,
+      rgba(20, 22, 27, 0.82) 0%,
+      rgba(14, 15, 18, 0.94) 100%
+    );
+    border: 1px solid var(--border-hairline);
+    backdrop-filter: blur(14px);
+    -webkit-backdrop-filter: blur(14px);
+  }
+
+  .obsidian-glass-lock {
+    background: rgba(6, 6, 8, 0.72);
+    border: 1px solid var(--border-hairline-strong);
+    backdrop-filter: blur(12px);
+    -webkit-backdrop-filter: blur(12px);
+  }
+
+  .telemetry-num {
+    font-family: var(--font-geist-mono), "JetBrains Mono", monospace;
+    font-variant-numeric: tabular-nums;
+    letter-spacing: -0.02em;
+  }
+}

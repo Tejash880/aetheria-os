@@ -1,0 +1,10 @@
+{
+  "name": "Aetheria OS",
+  "short_name": "Aetheria",
+  "description": "AI-Native Nutrition, Training & Cognitive Bio-Fuel OS",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#060608",
+  "theme_color": "#060608",
+  "icons": []
+}
