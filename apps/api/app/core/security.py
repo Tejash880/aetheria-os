@@ -13,7 +13,6 @@ from app.core.config import get_settings
 from app.core.database import get_session
 from app.models import User
 
-settings = get_settings()
 oauth2_scheme = OAuth2PasswordBearer(tokenUrl="/api/auth/login", auto_error=False)
 
 _DEV_ENVIRONMENTS = {"development", "test", "local"}
@@ -23,13 +22,14 @@ _DEFAULT_DEV_WEBHOOKS = {"dev-webhook-secret", "dev-rc-auth", ""}
 
 def assert_secure_config() -> None:
     """Fail-closed startup check preventing weak/default JWT and webhook secrets in production."""
-    if settings.environment.lower() not in _DEV_ENVIRONMENTS:
-        secret = settings.jwt_secret.strip()
+    current = get_settings()
+    if current.environment.lower() not in _DEV_ENVIRONMENTS:
+        secret = current.jwt_secret.strip()
         if len(secret) < 32 or secret == _DEFAULT_DEV_SECRET:
             raise RuntimeError("Insecure JWT_SECRET configured for non-development environment")
-        if settings.web_mor_webhook_secret.strip() in _DEFAULT_DEV_WEBHOOKS:
+        if current.web_mor_webhook_secret.strip() in _DEFAULT_DEV_WEBHOOKS:
             raise RuntimeError("Insecure WEB_MOR_WEBHOOK_SECRET configured for non-development environment")
-        if settings.revenuecat_webhook_auth.strip() in _DEFAULT_DEV_WEBHOOKS:
+        if current.revenuecat_webhook_auth.strip() in _DEFAULT_DEV_WEBHOOKS:
             raise RuntimeError("Insecure REVENUECAT_WEBHOOK_AUTH configured for non-development environment")
 
 
@@ -48,22 +48,24 @@ def verify_password(plain_password: str, hashed_password: str) -> bool:
 
 
 def create_access_token(user_id: UUID, expires_delta: Optional[timedelta] = None) -> str:
+    current = get_settings()
     now = datetime.now(timezone.utc)
-    expire = now + (expires_delta or timedelta(minutes=settings.access_token_expire_minutes))
+    expire = now + (expires_delta or timedelta(minutes=current.access_token_expire_minutes))
     payload = {
         "sub": str(user_id),
         "iss": "aetheria-os",
         "iat": int(now.timestamp()),
         "exp": expire,
     }
-    return jwt.encode(payload, settings.jwt_secret, algorithm=settings.jwt_algorithm)
+    return jwt.encode(payload, current.jwt_secret, algorithm=current.jwt_algorithm)
 
 
 def decode_access_token_user_id(token: str) -> UUID:
+    current = get_settings()
     payload = jwt.decode(
         token,
-        settings.jwt_secret,
-        algorithms=[settings.jwt_algorithm],
+        current.jwt_secret,
+        algorithms=[current.jwt_algorithm],
         issuer="aetheria-os",
     )
     user_id_str = payload.get("sub")
