@@ -1,7 +1,7 @@
 from __future__ import annotations
 
+import datetime as dt
 import enum
-from datetime import date, datetime, timezone
 from typing import Any, Optional
 from uuid import UUID, uuid4
 
@@ -10,8 +10,8 @@ from sqlalchemy.dialects.postgresql import JSONB
 from sqlmodel import Field, SQLModel
 
 
-def utc_now() -> datetime:
-    return datetime.now(timezone.utc)
+def utc_now() -> dt.datetime:
+    return dt.datetime.now(dt.timezone.utc)
 
 
 def jsonb_column() -> Column:
@@ -102,8 +102,8 @@ class User(SQLModel, table=True):
     target_fats_g: float = Field(default=75.0)
 
     is_active: bool = Field(default=True)
-    created_at: datetime = Field(default_factory=utc_now)
-    updated_at: datetime = Field(default_factory=utc_now)
+    created_at: dt.datetime = Field(default_factory=utc_now)
+    updated_at: dt.datetime = Field(default_factory=utc_now)
 
 
 class Subscription(SQLModel, table=True):
@@ -113,20 +113,20 @@ class Subscription(SQLModel, table=True):
     user_id: UUID = Field(foreign_key="users.id", unique=True, index=True)
 
     tier: SubscriptionTier = Field(default=SubscriptionTier.PRO_TRIAL, index=True)
-    trial_starts_at: datetime = Field(default_factory=utc_now)
-    trial_ends_at: datetime = Field(index=True)
+    trial_starts_at: dt.datetime = Field(default_factory=utc_now)
+    trial_ends_at: dt.datetime = Field(index=True)
 
     provider: BillingProviderType = Field(default=BillingProviderType.MOCK)
     provider_customer_id: Optional[str] = Field(default=None, index=True)
     provider_subscription_id: Optional[str] = Field(default=None, index=True)
     status: SubscriptionStatus = Field(default=SubscriptionStatus.TRIALING)
-    current_period_end: Optional[datetime] = Field(default=None)
+    current_period_end: Optional[dt.datetime] = Field(default=None)
 
     trial_day11_modal_seen: bool = Field(default=False)
     trial_day13_modal_seen: bool = Field(default=False)
 
-    created_at: datetime = Field(default_factory=utc_now)
-    updated_at: datetime = Field(default_factory=utc_now)
+    created_at: dt.datetime = Field(default_factory=utc_now)
+    updated_at: dt.datetime = Field(default_factory=utc_now)
 
 
 class EntitlementAuditLog(SQLModel, table=True):
@@ -141,7 +141,7 @@ class EntitlementAuditLog(SQLModel, table=True):
     provider: Optional[str] = Field(default=None, max_length=32)
     feature_key: Optional[str] = Field(default=None, max_length=64)
     metadata_json: dict[str, Any] = Field(default_factory=dict, sa_column=jsonb_column())
-    created_at: datetime = Field(default_factory=utc_now, index=True)
+    created_at: dt.datetime = Field(default_factory=utc_now, index=True)
 
 
 class Food(SQLModel, table=True):
@@ -180,7 +180,7 @@ class Food(SQLModel, table=True):
     potassium_mg: float = Field(default=0.0)
     sodium_mg: float = Field(default=0.0)
 
-    created_at: datetime = Field(default_factory=utc_now)
+    created_at: dt.datetime = Field(default_factory=utc_now)
 
 
 class MealLog(SQLModel, table=True):
@@ -188,8 +188,8 @@ class MealLog(SQLModel, table=True):
 
     id: UUID = Field(default_factory=uuid4, primary_key=True)
     user_id: UUID = Field(foreign_key="users.id", index=True)
-    logged_date: date = Field(index=True)
-    logged_at: datetime = Field(default_factory=utc_now)
+    logged_date: dt.date = Field(index=True)
+    logged_at: dt.datetime = Field(default_factory=utc_now)
     meal_slot: MealSlot = Field(default=MealSlot.LUNCH)
     title: str = Field(max_length=160)
     source: str = Field(default="manual", max_length=32)
@@ -199,7 +199,7 @@ class MealLog(SQLModel, table=True):
     digestion_score: Optional[int] = Field(default=None, ge=1, le=5)
     reflection_tags: list[str] = Field(default_factory=list, sa_column=jsonb_column())
     notes: Optional[str] = Field(default=None)
-    synced_at: Optional[datetime] = Field(default=None)
+    synced_at: Optional[dt.datetime] = Field(default=None)
 
 
 class MealItem(SQLModel, table=True):
@@ -226,7 +226,7 @@ class DayPreset(SQLModel, table=True):
     name: str = Field(max_length=120)
     description: Optional[str] = Field(default=None, max_length=255)
     dietary_mode: str = Field(default="non_veg", max_length=32)
-    created_at: datetime = Field(default_factory=utc_now)
+    created_at: dt.datetime = Field(default_factory=utc_now)
 
 
 class PresetItem(SQLModel, table=True):
@@ -260,9 +260,9 @@ class SupplementLog(SQLModel, table=True):
     id: UUID = Field(default_factory=uuid4, primary_key=True)
     user_id: UUID = Field(foreign_key="users.id", index=True)
     supplement_id: UUID = Field(foreign_key="supplement_stack.id", index=True)
-    logged_date: date = Field(index=True)
+    logged_date: dt.date = Field(index=True)
     taken: bool = Field(default=True)
-    taken_at: datetime = Field(default_factory=utc_now)
+    taken_at: dt.datetime = Field(default_factory=utc_now)
 
 
 class DailyBiometric(SQLModel, table=True):
@@ -271,7 +271,7 @@ class DailyBiometric(SQLModel, table=True):
 
     id: UUID = Field(default_factory=uuid4, primary_key=True)
     user_id: UUID = Field(foreign_key="users.id", index=True)
-    date: date = Field(index=True)
+    date: dt.date = Field(index=True)
     body_weight_kg: Optional[float] = Field(default=None)
     steps: int = Field(default=0)
     active_calories_kcal: float = Field(default=0.0)
@@ -316,7 +316,7 @@ class WorkoutTemplate(SQLModel, table=True):
     name: str = Field(max_length=120)
     split_tag: str = Field(default="custom", max_length=32)
     notes: Optional[str] = Field(default=None)
-    created_at: datetime = Field(default_factory=utc_now)
+    created_at: dt.datetime = Field(default_factory=utc_now)
 
 
 class TemplateExercise(SQLModel, table=True):
@@ -338,8 +338,8 @@ class WorkoutSession(SQLModel, table=True):
     user_id: UUID = Field(foreign_key="users.id", index=True)
     template_id: Optional[UUID] = Field(default=None, foreign_key="workout_templates.id")
     title: str = Field(max_length=160)
-    started_at: datetime = Field(default_factory=utc_now, index=True)
-    ended_at: Optional[datetime] = Field(default=None)
+    started_at: dt.datetime = Field(default_factory=utc_now, index=True)
+    ended_at: Optional[dt.datetime] = Field(default=None)
     active_duration_min: float = Field(default=0.0)
     total_tonnage_kg: float = Field(default=0.0)
     estimated_burn_kcal: float = Field(default=0.0)
@@ -361,7 +361,7 @@ class WorkoutSet(SQLModel, table=True):
     rpe: Optional[float] = Field(default=None)
     estimated_1rm_kg: float = Field(default=0.0)
     is_pr: bool = Field(default=False)
-    completed_at: datetime = Field(default_factory=utc_now)
+    completed_at: dt.datetime = Field(default_factory=utc_now)
 
 
 class CardioLog(SQLModel, table=True):
@@ -369,7 +369,7 @@ class CardioLog(SQLModel, table=True):
 
     id: UUID = Field(default_factory=uuid4, primary_key=True)
     user_id: UUID = Field(foreign_key="users.id", index=True)
-    logged_date: date = Field(index=True)
+    logged_date: dt.date = Field(index=True)
     activity_type: str = Field(max_length=64)
     duration_min: float
     distance_km: Optional[float] = Field(default=None)

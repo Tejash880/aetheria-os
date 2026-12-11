@@ -19,7 +19,20 @@ export function MicrosAndSupplements() {
 
   const mergedMicros = useMemo(() => {
     const keys = Object.keys(MICRO_META) as (keyof MicronutrientProfile)[];
-    const totals = Object.fromEntries(keys.map((k) => [k, 0])) as MicronutrientProfile;
+    const totals: MicronutrientProfile = {
+      vit_d3_iu: 0,
+      vit_k2_mcg: 0,
+      magnesium_mg: 0,
+      zinc_mg: 0,
+      iron_mg: 0,
+      vit_b12_mcg: 0,
+      vit_c_mg: 0,
+      omega3_epa_dha_mg: 0,
+      calcium_mg: 0,
+      potassium_mg: 0,
+      sodium_mg: 0,
+      fiber_g: 0,
+    };
 
     for (const m of meals) {
       for (const k of keys) {
@@ -37,7 +50,6 @@ export function MicrosAndSupplements() {
 
   const keys = Object.keys(MICRO_META) as (keyof MicronutrientProfile)[];
 
-  // Build 12-axis Obsidian Radar Polygon SVG points
   const cx = 140;
   const cy = 140;
   const maxR = 104;
@@ -57,7 +69,6 @@ export function MicrosAndSupplements() {
   return (
     <ProGate featureTitle="12-Micronutrient Radar & Supplement Auto-Merge">
       <div className="grid gap-6 lg:grid-cols-12">
-        {/* Left: Obsidian 12-Micronutrient Radar Matrix */}
         <div className="obsidian-panel rounded-2xl p-5 lg:col-span-7">
           <div className="flex items-center justify-between">
             <div>
@@ -150,7 +161,6 @@ export function MicrosAndSupplements() {
           </div>
         </div>
 
-        {/* Right: Supplement Timing Protocol Checklist */}
         <div className="obsidian-panel rounded-2xl p-5 lg:col-span-5">
           <div className="flex items-center gap-2 text-sm font-semibold text-white">
             <Pill className="h-4 w-4 text-signal-protein" />

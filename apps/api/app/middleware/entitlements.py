@@ -37,6 +37,13 @@ class EffectiveEntitlement:
 
 
 async def bootstrap_reverse_trial(session: AsyncSession, user: User) -> Subscription:
+    """Idempotent Reverse Trial bootstrap: reuses existing subscription if already created."""
+    existing = (
+        await session.execute(select(Subscription).where(Subscription.user_id == user.id))
+    ).scalar_one_or_none()
+    if existing is not None:
+        return existing
+
     now = datetime.now(timezone.utc)
     sub = Subscription(
         user_id=user.id,
