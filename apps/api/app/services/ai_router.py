@@ -8,16 +8,16 @@ import httpx
 
 from app.core.config import get_settings
 
-settings = get_settings()
-
 
 class MultimodalAIRouter:
     async def _call_gemini_json(self, prompt: str, image_b64: str | None = None) -> dict[str, Any] | None:
-        if not settings.gemini_api_key:
+        settings = get_settings()
+        api_key = settings.gemini_api_key.strip()
+        if not api_key:
             return None
         url = (
             "https://generativelanguage.googleapis.com/v1beta/models/"
-            f"gemini-2.0-flash:generateContent?key={settings.gemini_api_key}"
+            f"gemini-2.0-flash:generateContent?key={api_key}"
         )
         parts: list[dict[str, Any]] = [{"text": prompt}]
         if image_b64:
@@ -27,13 +27,67 @@ class MultimodalAIRouter:
             "contents": [{"parts": parts}],
             "generationConfig": {"responseMimeType": "application/json"},
         }
-        async with httpx.AsyncClient(timeout=20.0) as client:
-            resp = await client.post(url, json=payload)
-            if resp.status_code != 200:
-                return None
-            data = resp.json()
-            text = data["candidates"][0]["content"]["parts"][0]["text"]
-            return json.loads(text)
+        try:
+            async with httpx.AsyncClient(timeout=20.0) as client:
+                resp = await client.post(url, json=payload)
+                if resp.status_code != 200:
+                    return None
+                data = resp.json()
+                text = data["candidates"][0]["content"]["parts"][0]["text"]
+                parsed = json.loads(text)
+                if isinstance(parsed, dict):
+                    parsed.setdefault("provider", "gemini")
+                return parsed
+        except (httpx.HTTPError, KeyError, IndexError, ValueError):
+            return None
+
+    async def _call_openai_json(self, prompt: str, image_b64: str | None = None) -> dict[str, Any] | None:
+        settings = get_settings()
+        api_key = settings.openai_api_key.strip()
+        if not api_key:
+            return None
+        url = "https://api.openai.com/v1/chat/completions"
+        content: list[dict[str, Any]] = [{"type": "text", "text": prompt}]
+        if image_b64:
+            content.append(
+                {
+                    "type": "image_url",
+                    "image_url": {"url": f"data:image/jpeg;base64,{image_b64}"},
+                }
+            )
+        payload = {
+            "model": "gpt-4o-mini",
+            "response_format": {"type": "json_object"},
+            "messages": [
+                {"role": "system", "content": "Return valid JSON only."},
+                {"role": "user", "content": content},
+            ],
+        }
+        try:
+            async with httpx.AsyncClient(timeout=20.0) as client:
+                resp = await client.post(
+                    url,
+                    headers={"Authorization": f"Bearer {api_key}"},
+                    json=payload,
+                )
+                if resp.status_code != 200:
+                    return None
+                data = resp.json()
+                text = data["choices"][0]["message"]["content"]
+                parsed = json.loads(text)
+                if isinstance(parsed, dict):
+                    parsed.setdefault("provider", "openai")
+                return parsed
+        except (httpx.HTTPError, KeyError, IndexError, ValueError):
+            return None
+
+    async def _call_llm_json(self, prompt: str, image_b64: str | None = None) -> dict[str, Any] | None:
+        provider = get_settings().ai_provider.strip().lower()
+        if provider == "openai":
+            return await self._call_openai_json(prompt, image_b64) or await self._call_gemini_json(prompt, image_b64)
+        if provider == "deterministic_mock":
+            return None
+        return await self._call_gemini_json(prompt, image_b64) or await self._call_openai_json(prompt, image_b64)
 
     async def parse_natural_language_log(self, text: str) -> dict[str, Any]:
         prompt = (
@@ -42,7 +96,7 @@ class MultimodalAIRouter:
             "`workouts` (list of {exercise_name, sets: [{weight_kg, reps}]}).\n"
             f"Input: {text}"
         )
-        live = await self._call_gemini_json(prompt)
+        live = await self._call_llm_json(prompt)
         if live:
             return live
 
@@ -93,7 +147,7 @@ class MultimodalAIRouter:
             f"Analyze this {mode} image. Return JSON with `mode`, `items` "
             "(each with name, estimated_g, kcal, protein_g, carbs_g, fats_g, confidence)."
         )
-        live = await self._call_gemini_json(prompt, image_b64=image_b64)
+        live = await self._call_llm_json(prompt, image_b64=image_b64)
         if live:
             return live
 
@@ -146,6 +200,15 @@ class MultimodalAIRouter:
         remaining_fats_g: float,
         dietary_mode: str = "non_veg",
     ) -> list[dict[str, Any]]:
+        prompt = (
+            f"Suggest 3 {dietary_mode} meal combos fitting remaining macros: "
+            f"{remaining_kcal} kcal, {remaining_protein_g}g protein, {remaining_carbs_g}g carbs, {remaining_fats_g}g fats. "
+            "Return JSON with key `combos`: list of {title, fit_score, items: [{name, quantity_g, protein_g, carbs_g, fats_g, kcal}], delta_summary}."
+        )
+        live = await self._call_llm_json(prompt)
+        if live and isinstance(live.get("combos"), list):
+            return live["combos"]
+
         mode = dietary_mode.lower()
         if mode == "vegan":
             return [
@@ -218,6 +281,16 @@ class MultimodalAIRouter:
         avg_clarity: float,
         avg_protein_g: float,
     ) -> dict[str, Any]:
+        prompt = (
+            f"Generate progressive overload and cognitive nutrition insights for 14d tonnage={tonnage_14d_kg}kg, "
+            f"avg_clarity={avg_clarity}/5, avg_protein={avg_protein_g}g/day. "
+            "Return JSON with `progressive_overload` ([{exercise, recommendation, reason}]) and "
+            "`cognitive_correlations` ([{pattern, finding}])."
+        )
+        live = await self._call_llm_json(prompt)
+        if live and "progressive_overload" in live and "cognitive_correlations" in live:
+            return live
+
         return {
             "progressive_overload": [
                 {

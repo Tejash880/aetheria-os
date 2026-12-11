@@ -17,7 +17,7 @@ from app.models import (
     WorkoutSet,
     WorkoutTemplate,
 )
-from app.services.exercise_media import resolve_exercise_media
+from app.services.exercise_media import fetch_exercise_media_live, resolve_exercise_media
 from app.services.formulas import compute_epley_1rm, compute_strength_burn_kcal
 
 router = APIRouter(prefix="/api/training", tags=["training"])
@@ -72,6 +72,19 @@ async def list_exercises(muscle: Optional[str] = None, session: AsyncSession = D
             or target in [m.lower() for m in e.secondary_muscles]
         ]
     return [{**e.model_dump(), "media": resolve_exercise_media(e)} for e in exercises]
+
+
+@router.get("/exercises/{exercise_id}/media")
+async def get_exercise_media_live(
+    exercise_id: UUID,
+    _: User = Depends(get_current_user),
+    session: AsyncSession = Depends(get_session),
+):
+    """Live Layer 3 media resolver (ExerciseDB -> zero-key Wger -> YouTube -> SVG rig)."""
+    ex = (await session.execute(select(Exercise).where(Exercise.id == exercise_id))).scalar_one_or_none()
+    if not ex:
+        raise HTTPException(status_code=404, detail="Exercise not found")
+    return await fetch_exercise_media_live(ex)
 
 
 @router.post("/sessions", status_code=status.HTTP_201_CREATED)

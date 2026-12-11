@@ -2,7 +2,7 @@ from datetime import date
 from typing import Optional
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 from pydantic import BaseModel, Field, field_validator
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlmodel import select
@@ -28,6 +28,7 @@ from app.models import (
     WeightState,
 )
 from app.services.formulas import MICRO_KEYS, MICRO_TARGETS, compute_food_portion
+from app.services.open_food_facts import lookup_barcode, search_open_food_facts
 
 router = APIRouter(prefix="/api/nutrition", tags=["nutrition"])
 
@@ -74,6 +75,28 @@ async def list_foods(q: str = "", session: AsyncSession = Depends(get_session)):
         stmt = stmt.where(Food.name.ilike(f"%{safe_q}%", escape="\\"))
     rows = (await session.execute(stmt.limit(50))).scalars().all()
     return rows
+
+
+@router.get("/foods/barcode/{barcode}")
+async def lookup_food_barcode(
+    barcode: str,
+    _: User = Depends(get_current_user),
+):
+    """Live zero-key Open Food Facts barcode lookup."""
+    product = await lookup_barcode(barcode)
+    if not product:
+        raise HTTPException(status_code=404, detail="Barcode not found in Open Food Facts")
+    return product
+
+
+@router.get("/foods/external-search")
+async def external_food_search(
+    q: str = Query(min_length=2, max_length=80),
+    limit: int = Query(default=10, ge=1, le=25),
+    _: User = Depends(get_current_user),
+):
+    """Live zero-key Open Food Facts packaged food search."""
+    return {"query": q, "results": await search_open_food_facts(q, limit=limit)}
 
 
 @router.post("/meals")
