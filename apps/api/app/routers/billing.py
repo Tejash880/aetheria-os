@@ -1,3 +1,4 @@
+import hmac
 from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Request
@@ -13,6 +14,8 @@ from app.services.billing import MockBillingAdapter, apply_revenuecat_webhook, g
 
 settings = get_settings()
 router = APIRouter(prefix="/api/billing", tags=["billing"])
+
+_DEV_ENVIRONMENTS = {"development", "test", "local"}
 
 
 class CheckoutRequest(BaseModel):
@@ -65,7 +68,8 @@ async def simulate_dev_billing(
     user: User = Depends(get_current_user),
     session: AsyncSession = Depends(get_session),
 ):
-    if settings.environment == "production":
+    # Fail-closed: only allowed in explicit dev/test/local environments
+    if settings.environment.lower() not in _DEV_ENVIRONMENTS:
         raise HTTPException(status_code=404, detail="Not found")
     mock = MockBillingAdapter()
     sub = await mock.simulate_state(session, user, payload.preset)
@@ -85,9 +89,13 @@ async def revenuecat_webhook(
     authorization: str | None = Header(default=None),
     session: AsyncSession = Depends(get_session),
 ):
-    if authorization != f"Bearer {settings.revenuecat_webhook_auth}":
+    expected = f"Bearer {settings.revenuecat_webhook_auth}"
+    if not authorization or not settings.revenuecat_webhook_auth or not hmac.compare_digest(authorization, expected):
         raise HTTPException(status_code=401, detail="Invalid RevenueCat webhook authorization")
-    return await apply_revenuecat_webhook(session, payload)
+    try:
+        return await apply_revenuecat_webhook(session, payload)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
 @router.post("/webhooks/web-mor")

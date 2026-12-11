@@ -3,7 +3,7 @@ from typing import Optional
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlmodel import select
 
@@ -33,28 +33,28 @@ router = APIRouter(prefix="/api/nutrition", tags=["nutrition"])
 
 class LogMealRequest(BaseModel):
     food_id: UUID
-    quantity_g: float
+    quantity_g: float = Field(gt=0.0, le=5000.0)
     weight_state: WeightState = WeightState.RAW
     meal_slot: MealSlot = MealSlot.LUNCH
     logged_date: Optional[date] = None
-    title: Optional[str] = None
-    energy_score: Optional[int] = None
-    clarity_score: Optional[int] = None
-    digestion_score: Optional[int] = None
-    reflection_tags: list[str] = []
+    title: Optional[str] = Field(default=None, max_length=160)
+    energy_score: Optional[int] = Field(default=None, ge=1, le=5)
+    clarity_score: Optional[int] = Field(default=None, ge=1, le=5)
+    digestion_score: Optional[int] = Field(default=None, ge=1, le=5)
+    reflection_tags: list[str] = Field(default_factory=list, max_length=10)
 
 
 class CreateDayPresetRequest(BaseModel):
-    name: str
-    description: Optional[str] = None
-    dietary_mode: str = "non_veg"
+    name: str = Field(min_length=1, max_length=120)
+    description: Optional[str] = Field(default=None, max_length=255)
+    dietary_mode: str = Field(default="non_veg", max_length=32)
 
 
 @router.get("/foods")
 async def list_foods(q: str = "", session: AsyncSession = Depends(get_session)):
     stmt = select(Food)
     if q:
-        stmt = stmt.where(Food.name.ilike(f"%{q}%"))
+        stmt = stmt.where(Food.name.ilike(f"%{q[:80]}%"))
     rows = (await session.execute(stmt.limit(50))).scalars().all()
     return rows
 
@@ -110,7 +110,7 @@ async def create_day_preset(
 
     preset = DayPreset(
         user_id=user.id,
-        name=payload.name,
+        name=payload.name.strip(),
         description=payload.description,
         dietary_mode=payload.dietary_mode,
     )
@@ -127,7 +127,6 @@ async def get_micronutrient_radar(
     _: EffectiveEntitlement = Depends(require_entitlement("pro", feature_key="micros_radar")),
     session: AsyncSession = Depends(get_session),
 ):
-    """Pro-gated 12-Micronutrient Radar merging food + taken supplements with UL safety alerts."""
     day = target_date or date.today()
     totals = {k: 0.0 for k in MICRO_KEYS}
 
@@ -146,7 +145,6 @@ async def get_micronutrient_radar(
                 if k in totals:
                     totals[k] += float(val)
 
-    # Auto-merge taken supplements
     supp_logs = (
         await session.execute(
             select(SupplementLog).where(

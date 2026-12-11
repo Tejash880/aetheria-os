@@ -1,5 +1,7 @@
+from typing import Literal
+
 from fastapi import APIRouter, Depends
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from app.core.security import get_current_user
 from app.middleware.entitlements import EffectiveEntitlement, require_entitlement
@@ -10,19 +12,19 @@ router = APIRouter(prefix="/api/ai", tags=["ai"])
 
 
 class NLPParseRequest(BaseModel):
-    text: str
+    text: str = Field(min_length=1, max_length=1000)
 
 
 class VisionScanRequest(BaseModel):
-    image_base64: str
-    mode: str = "meal"  # meal | label
+    image_base64: str = Field(min_length=16, max_length=8_000_000)
+    mode: Literal["meal", "label"] = "meal"
 
 
 class MacroSolverRequest(BaseModel):
-    remaining_kcal: float
-    remaining_protein_g: float
-    remaining_carbs_g: float
-    remaining_fats_g: float
+    remaining_kcal: float = Field(ge=0.0, le=10000.0)
+    remaining_protein_g: float = Field(ge=0.0, le=500.0)
+    remaining_carbs_g: float = Field(ge=0.0, le=1500.0)
+    remaining_fats_g: float = Field(ge=0.0, le=500.0)
 
 
 @router.post("/parse-log")

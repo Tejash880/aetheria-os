@@ -16,7 +16,9 @@ const PRESETS: { id: BillingPreset; label: string; desc: string }[] = [
 
 export function DevBillingSimulator() {
   const { devBillingOpen, setDevBillingOpen, entitlement, simulateBillingState } = useAetheriaStore();
-  if (!devBillingOpen) return null;
+  const isDevSimulatorEnabled = process.env.NEXT_PUBLIC_ENABLE_DEV_BILLING_SIMULATOR !== "false";
+
+  if (!isDevSimulatorEnabled || !devBillingOpen) return null;
 
   return (
     <div className="fixed inset-y-0 right-0 z-50 w-full max-w-sm border-l border-hairline-strong bg-obsidian-elevated/95 p-5 shadow-2xl backdrop-blur-xl">
@@ -39,7 +41,7 @@ export function DevBillingSimulator() {
           {entitlement.tier.toUpperCase()} · {entitlement.is_pro ? "PRO UNLOCKED" : "FREE LOCKED"}
         </div>
         <div className="mt-1 text-[11px] text-obsidian-muted">
-          Adapter: <span className="text-white">{entitlement.provider}</span> (hidden in prod)
+          Adapter: <span className="text-white">{entitlement.provider}</span> (disabled in prod)
         </div>
       </div>
 

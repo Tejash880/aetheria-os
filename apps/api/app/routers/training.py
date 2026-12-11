@@ -2,7 +2,7 @@ from typing import Optional
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlmodel import select
 
@@ -26,17 +26,17 @@ router = APIRouter(prefix="/api/training", tags=["training"])
 class LogSetRequest(BaseModel):
     session_id: UUID
     exercise_id: UUID
-    set_number: int
-    weight_kg: float
-    reps: int
+    set_number: int = Field(ge=1, le=50)
+    weight_kg: float = Field(ge=0.0, le=1000.0)
+    reps: int = Field(ge=1, le=500)
     set_type: SetType = SetType.WORKING
-    rir: Optional[float] = None
-    rpe: Optional[float] = None
+    rir: Optional[float] = Field(default=None, ge=0.0, le=10.0)
+    rpe: Optional[float] = Field(default=None, ge=1.0, le=10.0)
 
 
 class CreateTemplateRequest(BaseModel):
-    name: str
-    split_tag: str = "custom"
+    name: str = Field(min_length=1, max_length=120)
+    split_tag: str = Field(default="custom", max_length=32)
 
 
 @router.get("/exercises")
@@ -46,10 +46,7 @@ async def list_exercises(muscle: Optional[str] = None, session: AsyncSession = D
         exercises = [
             e for e in exercises if muscle in e.primary_muscles or muscle in e.secondary_muscles
         ]
-    return [
-        {**e.model_dump(), "media": resolve_exercise_media(e)}
-        for e in exercises
-    ]
+    return [{**e.model_dump(), "media": resolve_exercise_media(e)} for e in exercises]
 
 
 @router.post("/templates")
@@ -61,7 +58,7 @@ async def create_workout_template(
     _, ent = await resolve_entitlement(session, user)
     await enforce_free_quota(session, user, ent, "workout_templates")
 
-    tpl = WorkoutTemplate(user_id=user.id, name=payload.name, split_tag=payload.split_tag)
+    tpl = WorkoutTemplate(user_id=user.id, name=payload.name.strip(), split_tag=payload.split_tag)
     session.add(tpl)
     await session.commit()
     await session.refresh(tpl)
@@ -91,10 +88,15 @@ async def log_workout_set(
 
     est_1rm = compute_epley_1rm(payload.weight_kg, payload.reps)
 
-    # Real-time PR detection against prior sets for this exercise
+    # Tenant-isolated PR detection: strictly scoped to current user's sessions
     prev_sets = (
         await session.execute(
-            select(WorkoutSet).where(WorkoutSet.exercise_id == payload.exercise_id)
+            select(WorkoutSet)
+            .join(WorkoutSession, WorkoutSet.session_id == WorkoutSession.id)
+            .where(
+                WorkoutSession.user_id == user.id,
+                WorkoutSet.exercise_id == payload.exercise_id,
+            )
         )
     ).scalars().all()
     prev_best = max((s.estimated_1rm_kg for s in prev_sets), default=0.0)

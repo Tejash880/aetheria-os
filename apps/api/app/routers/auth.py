@@ -1,5 +1,5 @@
 from fastapi import APIRouter, Depends, HTTPException, status
-from pydantic import BaseModel, EmailStr
+from pydantic import BaseModel, EmailStr, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlmodel import select
 
@@ -14,25 +14,26 @@ router = APIRouter(prefix="/api/auth", tags=["auth"])
 
 class RegisterRequest(BaseModel):
     email: EmailStr
-    password: str
-    full_name: str
+    password: str = Field(min_length=8, max_length=72)
+    full_name: str = Field(min_length=1, max_length=120)
 
 
 class LoginRequest(BaseModel):
     email: EmailStr
-    password: str
+    password: str = Field(min_length=1, max_length=72)
 
 
 @router.post("/register", status_code=status.HTTP_201_CREATED)
 async def register(payload: RegisterRequest, session: AsyncSession = Depends(get_session)):
-    existing = (await session.execute(select(User).where(User.email == payload.email))).scalar_one_or_none()
+    normalized_email = payload.email.strip().lower()
+    existing = (await session.execute(select(User).where(User.email == normalized_email))).scalar_one_or_none()
     if existing:
         raise HTTPException(status_code=409, detail="Email already registered")
 
     user = User(
-        email=payload.email,
+        email=normalized_email,
         hashed_password=hash_password(payload.password),
-        full_name=payload.full_name,
+        full_name=payload.full_name.strip(),
     )
     session.add(user)
     await session.flush()
@@ -44,7 +45,8 @@ async def register(payload: RegisterRequest, session: AsyncSession = Depends(get
 
 @router.post("/login")
 async def login(payload: LoginRequest, session: AsyncSession = Depends(get_session)):
-    user = (await session.execute(select(User).where(User.email == payload.email))).scalar_one_or_none()
+    normalized_email = payload.email.strip().lower()
+    user = (await session.execute(select(User).where(User.email == normalized_email))).scalar_one_or_none()
     if not user or not user.hashed_password or not verify_password(payload.password, user.hashed_password):
         raise HTTPException(status_code=401, detail="Invalid credentials")
 
