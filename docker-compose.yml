@@ -1,0 +1,40 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: aetheria-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: aetheria
+      POSTGRES_PASSWORD: aetheria_dev_password
+      POSTGRES_DB: aetheria_os
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U aetheria -d aetheria_os"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  api:
+    build:
+      context: ./apps/api
+      dockerfile: Dockerfile
+    container_name: aetheria-api
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgresql+asyncpg://aetheria:aetheria_dev_password@postgres:5432/aetheria_os
+      JWT_SECRET: ${JWT_SECRET:-dev-obsidian-telemetry-secret-change-in-prod}
+      BILLING_PROVIDER: ${BILLING_PROVIDER:-mock}
+      AI_PROVIDER: ${AI_PROVIDER:-gemini}
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+    ports:
+      - "8000:8000"
+
+volumes:
+  postgres_data:
