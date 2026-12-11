@@ -12,7 +12,6 @@ from app.middleware.entitlements import resolve_entitlement
 from app.models import User
 from app.services.billing import MockBillingAdapter, apply_revenuecat_webhook, get_billing_adapter
 
-settings = get_settings()
 router = APIRouter(prefix="/api/billing", tags=["billing"])
 
 _DEV_ENVIRONMENTS = {"development", "test", "local"}
@@ -69,7 +68,8 @@ async def simulate_dev_billing(
     session: AsyncSession = Depends(get_session),
 ):
     # Fail-closed: only allowed in explicit dev/test/local environments
-    if settings.environment.lower() not in _DEV_ENVIRONMENTS:
+    current = get_settings()
+    if current.environment.lower() not in _DEV_ENVIRONMENTS:
         raise HTTPException(status_code=404, detail="Not found")
     mock = MockBillingAdapter()
     sub = await mock.simulate_state(session, user, payload.preset)
@@ -89,8 +89,10 @@ async def revenuecat_webhook(
     authorization: str | None = Header(default=None),
     session: AsyncSession = Depends(get_session),
 ):
-    expected = f"Bearer {settings.revenuecat_webhook_auth}"
-    if not authorization or not settings.revenuecat_webhook_auth or not hmac.compare_digest(authorization, expected):
+    current = get_settings()
+    rc_auth = current.revenuecat_webhook_auth.strip()
+    expected = f"Bearer {rc_auth}"
+    if not authorization or not rc_auth or not hmac.compare_digest(authorization, expected):
         raise HTTPException(status_code=401, detail="Invalid RevenueCat webhook authorization")
     try:
         return await apply_revenuecat_webhook(session, payload)
