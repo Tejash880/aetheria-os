@@ -4,7 +4,7 @@ from datetime import date, datetime, timedelta, timezone
 from typing import Any
 
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlmodel import select
+from sqlmodel import func, select
 
 from app.middleware.entitlements import bootstrap_reverse_trial
 from app.models import (
@@ -274,15 +274,27 @@ SEED_EXERCISES: list[dict[str, Any]] = [
 
 
 async def seed_demo_workspace(session: AsyncSession, user: User) -> dict[str, Any]:
-    """
-    1-Click 'Load 14-Day Demo Workspace' seeder:
-    Populates global + Indian home-cooked foods, 12-micro supplement stack,
-    14 days of meals + cognitive focus check-ins, Push/Pull/Legs progressive overload logs with PRs,
-    and an active Reverse Trial state.
-    """
-    await bootstrap_reverse_trial(session, user)
+    """Idempotent 1-Click 'Load 14-Day Demo Workspace' seeder."""
+    sub = await bootstrap_reverse_trial(session, user)
 
-    # 1. Seed Foods
+    existing_bio_count = (
+        await session.execute(
+            select(func.count()).select_from(DailyBiometric).where(DailyBiometric.user_id == user.id)
+        )
+    ).scalar_one()
+    if existing_bio_count > 0:
+        existing_meals = (
+            await session.execute(
+                select(func.count()).select_from(MealLog).where(MealLog.user_id == user.id)
+            )
+        ).scalar_one()
+        return {
+            "already_seeded": True,
+            "seeded_days": existing_bio_count,
+            "meals_logged": existing_meals,
+            "trial_status": f"{sub.tier.value}_{sub.status.value}",
+        }
+
     food_map: dict[str, Food] = {}
     for item in SEED_FOODS:
         existing = (await session.execute(select(Food).where(Food.name == item["name"]))).scalar_one_or_none()
@@ -292,7 +304,6 @@ async def seed_demo_workspace(session: AsyncSession, user: User) -> dict[str, An
             await session.flush()
         food_map[existing.name] = existing
 
-    # 2. Seed Exercises
     ex_map: dict[str, Exercise] = {}
     for ex_data in SEED_EXERCISES:
         existing = (await session.execute(select(Exercise).where(Exercise.slug == ex_data["slug"]))).scalar_one_or_none()
@@ -302,7 +313,6 @@ async def seed_demo_workspace(session: AsyncSession, user: User) -> dict[str, An
             await session.flush()
         ex_map[existing.slug] = existing
 
-    # 3. Seed Supplement Stack
     supplements_spec = [
         ("Vitamin D3 + K2", SupplementTiming.WITH_MEAL, "2000 IU / 100 mcg", {"vit_d3_iu": 2000, "vit_k2_mcg": 100}),
         ("Omega-3 EPA/DHA", SupplementTiming.WITH_MEAL, "1500 mg EPA+DHA", {"omega3_epa_dha_mg": 1500}),
@@ -323,7 +333,6 @@ async def seed_demo_workspace(session: AsyncSession, user: User) -> dict[str, An
         await session.flush()
         supp_objs.append(s)
 
-    # 4. Seed Day Presets & Workout Templates
     preset = DayPreset(
         user_id=user.id,
         name="Non-Veg Training Day",
@@ -355,7 +364,6 @@ async def seed_demo_workspace(session: AsyncSession, user: User) -> dict[str, An
         )
     )
 
-    # 5. Seed 14 Days of Meals, Biometrics, Supplements, and Progressive Overload Workouts
     today = date.today()
     total_meals = 0
     total_tonnage = 0.0
@@ -414,7 +422,6 @@ async def seed_demo_workspace(session: AsyncSession, user: User) -> dict[str, An
             )
         )
 
-        # Log progressive overload session every 2nd day
         if offset % 2 == 0:
             progression_step = (14 - offset) // 2
             ex_slug = ["incline-dumbbell-press", "lat-pulldown-wide", "barbell-back-squat"][progression_step % 3]
@@ -464,10 +471,11 @@ async def seed_demo_workspace(session: AsyncSession, user: User) -> dict[str, An
 
     await session.commit()
     return {
+        "already_seeded": False,
         "seeded_days": 14,
         "foods_count": len(food_map),
         "exercises_count": len(ex_map),
         "meals_logged": total_meals,
         "total_tonnage_kg": round(total_tonnage, 1),
-        "trial_status": "pro_trial_active",
+        "trial_status": f"{sub.tier.value}_{sub.status.value}",
     }

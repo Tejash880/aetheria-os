@@ -1,5 +1,5 @@
 from fastapi import APIRouter, Depends, HTTPException, status
-from pydantic import BaseModel, EmailStr, Field
+from pydantic import BaseModel, EmailStr, Field, field_validator
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlmodel import select
 
@@ -17,6 +17,21 @@ class RegisterRequest(BaseModel):
     password: str = Field(min_length=8, max_length=72)
     full_name: str = Field(min_length=1, max_length=120)
 
+    @field_validator("password")
+    @classmethod
+    def check_password_utf8_bytes(cls, v: str) -> str:
+        if len(v.encode("utf-8")) > 72:
+            raise ValueError("Password must not exceed 72 UTF-8 bytes")
+        return v
+
+    @field_validator("full_name")
+    @classmethod
+    def strip_and_require_name(cls, v: str) -> str:
+        cleaned = v.strip()
+        if not cleaned:
+            raise ValueError("Full name cannot be blank")
+        return cleaned
+
 
 class LoginRequest(BaseModel):
     email: EmailStr
@@ -33,7 +48,7 @@ async def register(payload: RegisterRequest, session: AsyncSession = Depends(get
     user = User(
         email=normalized_email,
         hashed_password=hash_password(payload.password),
-        full_name=payload.full_name.strip(),
+        full_name=payload.full_name,
     )
     session.add(user)
     await session.flush()
@@ -47,7 +62,12 @@ async def register(payload: RegisterRequest, session: AsyncSession = Depends(get
 async def login(payload: LoginRequest, session: AsyncSession = Depends(get_session)):
     normalized_email = payload.email.strip().lower()
     user = (await session.execute(select(User).where(User.email == normalized_email))).scalar_one_or_none()
-    if not user or not user.hashed_password or not verify_password(payload.password, user.hashed_password):
+    if (
+        not user
+        or not user.is_active
+        or not user.hashed_password
+        or not verify_password(payload.password, user.hashed_password)
+    ):
         raise HTTPException(status_code=401, detail="Invalid credentials")
 
     _, ent = await resolve_entitlement(session, user)

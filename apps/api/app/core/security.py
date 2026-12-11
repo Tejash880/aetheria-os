@@ -18,13 +18,19 @@ oauth2_scheme = OAuth2PasswordBearer(tokenUrl="/api/auth/login", auto_error=Fals
 
 _DEV_ENVIRONMENTS = {"development", "test", "local"}
 _DEFAULT_DEV_SECRET = "dev-obsidian-telemetry-secret-change-in-prod"
+_DEFAULT_DEV_WEBHOOKS = {"dev-webhook-secret", "dev-rc-auth", ""}
 
 
 def assert_secure_config() -> None:
-    """Fail-closed check preventing default dev JWT secrets in production."""
+    """Fail-closed startup check preventing weak/default JWT and webhook secrets in production."""
     if settings.environment.lower() not in _DEV_ENVIRONMENTS:
-        if len(settings.jwt_secret) < 32 or settings.jwt_secret == _DEFAULT_DEV_SECRET:
+        secret = settings.jwt_secret.strip()
+        if len(secret) < 32 or secret == _DEFAULT_DEV_SECRET:
             raise RuntimeError("Insecure JWT_SECRET configured for non-development environment")
+        if settings.web_mor_webhook_secret.strip() in _DEFAULT_DEV_WEBHOOKS:
+            raise RuntimeError("Insecure WEB_MOR_WEBHOOK_SECRET configured for non-development environment")
+        if settings.revenuecat_webhook_auth.strip() in _DEFAULT_DEV_WEBHOOKS:
+            raise RuntimeError("Insecure REVENUECAT_WEBHOOK_AUTH configured for non-development environment")
 
 
 def hash_password(password: str) -> str:
@@ -70,11 +76,12 @@ async def get_current_user(
     token: Optional[str] = Depends(oauth2_scheme),
     session: AsyncSession = Depends(get_session),
 ) -> User:
+    headers = {"WWW-Authenticate": "Bearer"}
     if not token:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Authentication required",
-            headers={"WWW-Authenticate": "Bearer"},
+            headers=headers,
         )
     try:
         user_id = decode_access_token_user_id(token)
@@ -82,10 +89,15 @@ async def get_current_user(
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Invalid or expired token",
+            headers=headers,
         ) from exc
 
     result = await session.execute(select(User).where(User.id == user_id))
     user = result.scalar_one_or_none()
     if not user or not user.is_active:
-        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Inactive user")
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Inactive user",
+            headers=headers,
+        )
     return user

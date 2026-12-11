@@ -133,12 +133,13 @@ export function MicrosAndSupplements() {
                 const val = mergedMicros[k];
                 const pct = Math.round((val / meta.rda) * 100);
                 const overUl = meta.ul !== null && val > meta.ul;
+                const formattedVal = meta.rda < 10 ? val.toFixed(1) : val.toFixed(0);
                 return (
                   <div key={k} className="flex items-center justify-between text-xs">
                     <span className="text-obsidian-muted">{meta.label}</span>
                     <div className="telemetry-num flex items-center gap-2">
                       <span className="text-white">
-                        {val.toFixed(0)} {meta.unit}
+                        {formattedVal} {meta.unit}
                       </span>
                       <span
                         className={`w-11 text-right text-[11px] ${

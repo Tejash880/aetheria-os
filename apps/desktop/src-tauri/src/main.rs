@@ -1,7 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-use tauri::{Emitter, Manager};
-use tauri_plugin_global_shortcut::{Code, GlobalShortcutExt, Modifiers, Shortcut};
+use tauri::{tray::TrayIconBuilder, Emitter, Manager};
+use tauri_plugin_global_shortcut::{Code, GlobalShortcutExt, Modifiers, Shortcut, ShortcutState};
 
 /// Updates the system tray tooltip with live fuel & rest-timer telemetry from Next.js.
 #[tauri::command]
@@ -21,10 +21,23 @@ fn main() {
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
         .invoke_handler(tauri::generate_handler![update_tray_telemetry])
         .setup(|app| {
-            // Register global quick-log hotkey: Cmd/Ctrl + Shift + L
-            let shortcut = Shortcut::new(Some(Modifiers::SUPER | Modifiers::SHIFT), Code::KeyL);
+            // Initialize system tray with ID "aetheria-tray"
+            let _ = TrayIconBuilder::with_id("aetheria-tray")
+                .tooltip("Aetheria OS · Bio-Fuel Telemetry")
+                .build(app);
+
+            // Register global quick-log hotkey: Cmd+Shift+L (macOS) / Ctrl+Shift+L (Windows & Linux)
+            #[cfg(target_os = "macos")]
+            let primary_mod = Modifiers::SUPER;
+            #[cfg(not(target_os = "macos"))]
+            let primary_mod = Modifiers::CONTROL;
+
+            let shortcut = Shortcut::new(Some(primary_mod | Modifiers::SHIFT), Code::KeyL);
             let handle = app.handle().clone();
-            let _ = app.global_shortcut().on_shortcut(shortcut, move |_app, _sc, _event| {
+            let _ = app.global_shortcut().on_shortcut(shortcut, move |_app, _sc, event| {
+                if event.state() != ShortcutState::Pressed {
+                    return;
+                }
                 if let Some(win) = handle.get_webview_window("main") {
                     let _ = win.show();
                     let _ = win.set_focus();

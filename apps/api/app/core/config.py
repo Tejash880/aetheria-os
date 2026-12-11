@@ -13,17 +13,22 @@ class Settings(BaseSettings):
     jwt_algorithm: str = "HS256"
     access_token_expire_minutes: int = 10080
 
-    ai_provider: str = "gemini"  # gemini | openai | deterministic_mock
+    ai_provider: str = "gemini"
     gemini_api_key: str = ""
     openai_api_key: str = ""
 
-    billing_provider: str = "mock"  # mock | dodo | stripe | razorpay | revenuecat
+    billing_provider: str = "mock"
     web_mor_api_key: str = ""
     web_mor_webhook_secret: str = "dev-webhook-secret"
     revenuecat_webhook_auth: str = "dev-rc-auth"
 
     exercisedb_api_key: str = ""
-    cors_origins: list[str] = ["http://localhost:3000", "capacitor://localhost", "tauri://localhost"]
+    cors_origins: list[str] = [
+        "http://localhost:3000",
+        "https://localhost",
+        "capacitor://localhost",
+        "tauri://localhost",
+    ]
 
 
 @lru_cache

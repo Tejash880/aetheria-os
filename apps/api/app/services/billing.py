@@ -5,6 +5,7 @@ import hmac
 from abc import ABC, abstractmethod
 from datetime import datetime, timedelta, timezone
 from typing import Any, Literal
+from urllib.parse import urlencode
 from uuid import UUID
 
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -43,13 +44,18 @@ class MockBillingAdapter(BillingProvider):
     provider_type = BillingProviderType.MOCK
 
     async def create_checkout_url(self, user: User, plan: Literal["pro_monthly", "pro_annual"]) -> str:
-        return f"/billing?mock_checkout=success&plan={plan}&user={user.id}"
+        qs = urlencode({"mock_checkout": "success", "plan": plan, "user": str(user.id)})
+        return f"/billing?{qs}"
 
     async def create_portal_url(self, user: User, subscription: Subscription) -> str:
         return "/billing?mock_portal=open"
 
     def verify_webhook(self, raw_body: bytes, signature_header: str | None) -> bool:
-        return True
+        secret = settings.web_mor_webhook_secret.strip()
+        if not signature_header or not secret:
+            return False
+        expected = hmac.new(secret.encode("utf-8"), raw_body, hashlib.sha256).hexdigest()
+        return hmac.compare_digest(expected, signature_header)
 
     async def simulate_state(
         self,
@@ -148,20 +154,18 @@ class WebMoRBillingAdapter(BillingProvider):
             BillingProviderType.RAZORPAY: "https://pages.razorpay.com/aetheria",
         }
         base = base_urls.get(self.provider_type, "https://checkout.dodopayments.com/session")
-        return f"{base}?client_reference_id={user.id}&plan={plan}&email={user.email}"
+        qs = urlencode({"client_reference_id": str(user.id), "plan": plan, "email": user.email})
+        return f"{base}?{qs}"
 
     async def create_portal_url(self, user: User, subscription: Subscription) -> str:
         customer = subscription.provider_customer_id or str(user.id)
         return f"https://billing.aetheria.app/portal/{self.provider_type.value}/{customer}"
 
     def verify_webhook(self, raw_body: bytes, signature_header: str | None) -> bool:
-        if not signature_header:
+        secret = settings.web_mor_webhook_secret.strip()
+        if not signature_header or not secret:
             return False
-        expected = hmac.new(
-            settings.web_mor_webhook_secret.encode("utf-8"),
-            raw_body,
-            hashlib.sha256,
-        ).hexdigest()
+        expected = hmac.new(secret.encode("utf-8"), raw_body, hashlib.sha256).hexdigest()
         return hmac.compare_digest(expected, signature_header)
 
 
@@ -169,7 +173,6 @@ async def apply_revenuecat_webhook(
     session: AsyncSession,
     payload: dict[str, Any],
 ) -> dict[str, Any]:
-    """Maps RevenueCat INITIAL_PURCHASE, RENEWAL, CANCELLATION, EXPIRATION events to user_id."""
     event = payload.get("event", payload)
     event_type = str(event.get("type", "")).upper()
     app_user_id = event.get("app_user_id")
@@ -177,6 +180,10 @@ async def apply_revenuecat_webhook(
         raise ValueError("Missing app_user_id in RevenueCat payload")
 
     user_uuid = UUID(str(app_user_id))
+    user_exists = (await session.execute(select(User).where(User.id == user_uuid))).scalar_one_or_none()
+    if user_exists is None:
+        raise ValueError("Unknown app_user_id")
+
     result = await session.execute(select(Subscription).where(Subscription.user_id == user_uuid))
     sub = result.scalar_one_or_none()
     now = datetime.now(timezone.utc)

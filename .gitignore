@@ -3,14 +3,18 @@ node_modules/
 .pnpm-store/
 __pycache__/
 *.py[cod]
+*.egg-info/
+.pytest_cache/
+.ruff_cache/
 .venv/
 venv/
 
-# Next.js / Turbo
+# Next.js / Turbo / TypeScript
 .next/
 out/
 .turbo/
 dist/
+*.tsbuildinfo
 
 # Native build artifacts
 apps/mobile/ios/App/Pods/

@@ -36,7 +36,9 @@ export function TrainingTerminal() {
   }, [exercises, selectedMuscle]);
 
   const activeExercise =
-    exercises.find((e) => e.id === activeExerciseId) ?? filteredExercises[0] ?? exercises[0];
+    filteredExercises.find((e) => e.id === activeExerciseId) ??
+    filteredExercises[0] ??
+    exercises[0];
   const activeSets = sets.filter((s) => s.exercise_id === activeExercise?.id);
 
   const totalTonnage = sets.reduce((sum, s) => sum + s.weight_kg * s.reps, 0);
@@ -115,7 +117,7 @@ export function TrainingTerminal() {
           <div className="obsidian-panel rounded-2xl p-4">
             <div className="text-[10px] uppercase tracking-wider text-obsidian-muted">Session Tonnage</div>
             <div className="telemetry-num mt-1 text-xl font-semibold text-white">
-              {totalTonnage.toLocaleString()} kg
+              {totalTonnage.toLocaleString("en-US")} kg
             </div>
           </div>
           <div className="obsidian-panel rounded-2xl p-4">
@@ -123,7 +125,7 @@ export function TrainingTerminal() {
               Strength Burn (MET+EPOC)
             </div>
             <div className="telemetry-num mt-1 text-xl font-semibold text-signal-carbs">
-              {estBurn} kcal
+              {Math.round(estBurn)} kcal
             </div>
           </div>
           <div className="obsidian-panel flex items-center justify-between rounded-2xl p-4">
@@ -244,9 +246,9 @@ export function TrainingTerminal() {
               </div>
               {activeExercise.youtube_id && (
                 <a
-                  href={`https://www.youtube.com/watch?v=${activeExercise.youtube_id}&t=${activeExercise.youtube_start_sec ?? 0}s`}
+                  href={`https://www.youtube.com/watch?v=${encodeURIComponent(activeExercise.youtube_id)}&t=${Math.max(0, Math.floor(activeExercise.youtube_start_sec ?? 0))}s`}
                   target="_blank"
-                  rel="noreferrer"
+                  rel="noopener noreferrer"
                   className="flex items-center gap-1 text-xs text-obsidian-muted hover:text-white"
                 >
                   <Video className="h-3.5 w-3.5" /> Form Clip

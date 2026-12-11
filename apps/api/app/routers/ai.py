@@ -1,7 +1,7 @@
 from typing import Literal
 
 from fastapi import APIRouter, Depends
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 from app.core.security import get_current_user
 from app.middleware.entitlements import EffectiveEntitlement, require_entitlement
@@ -13,6 +13,14 @@ router = APIRouter(prefix="/api/ai", tags=["ai"])
 
 class NLPParseRequest(BaseModel):
     text: str = Field(min_length=1, max_length=1000)
+
+    @field_validator("text")
+    @classmethod
+    def strip_text(cls, v: str) -> str:
+        cleaned = v.strip()
+        if not cleaned:
+            raise ValueError("Input text cannot be blank")
+        return cleaned
 
 
 class VisionScanRequest(BaseModel):

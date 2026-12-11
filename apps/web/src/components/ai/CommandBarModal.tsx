@@ -32,6 +32,10 @@ export function CommandBarModal() {
       const targetEx =
         exercises.find((e) => lower.includes("pulldown") && e.slug.includes("pulldown")) ||
         exercises[0];
+      if (!targetEx) {
+        setFeedback("No exercises available in catalog.");
+        return;
+      }
       setMatches.forEach((m) => addWorkoutSet(targetEx.id, Number(m[1]), Number(m[2]), 8.5));
       setFeedback(`Logged ${setMatches.length} sets for ${targetEx.name} with live 1RM & PR check.`);
       return;
@@ -94,7 +98,10 @@ export function CommandBarModal() {
           ].map((t) => (
             <button
               key={t.id}
-              onClick={() => setTab(t.id as typeof tab)}
+              onClick={() => {
+                setTab(t.id as typeof tab);
+                setFeedback(null);
+              }}
               className={`flex items-center gap-1.5 rounded-lg px-3 py-1.5 transition ${
                 tab === t.id
                   ? "bg-white/10 text-white"
@@ -157,7 +164,7 @@ export function CommandBarModal() {
                   </p>
                   <button
                     onClick={() => {
-                      const chicken = foods.find((f) => f.id === "food-chicken");
+                      const chicken = foods.find((f) => f.id === "food-chicken") ?? foods[0];
                       if (chicken) logFoodItem(chicken, 185, "cooked", "ai_vision");
                       setFeedback("Vision OCR logged Grilled Chicken Breast (185g cooked · 91% confidence).");
                     }}
@@ -180,17 +187,20 @@ export function CommandBarModal() {
                   {
                     title: "Precision Lean Closeout",
                     meta: "+52g P · +13g C · +9g F · 343 kcal",
-                    action: () => logFoodItem(foods[0], 160, "raw", "ai_nlp"),
+                    food: foods[0],
+                    grams: 160,
                   },
                   {
                     title: "Post-Workout Glycogen Refill",
                     meta: "+40g P · +58g C · +2g F · 410 kcal",
-                    action: () => logFoodItem(foods[5], 45, "raw", "ai_nlp"),
+                    food: foods[5] ?? foods[0],
+                    grams: 45,
                   },
                   {
                     title: "Night Recovery & Magnesium Micro-Boost",
                     meta: "+34g P · +168mg Mg · +2.2mg Zn · 268 kcal",
-                    action: () => logFoodItem(foods[2], 150, "raw", "ai_nlp"),
+                    food: foods[2] ?? foods[0],
+                    grams: 150,
                   },
                 ].map((combo) => (
                   <div
@@ -203,7 +213,11 @@ export function CommandBarModal() {
                     </div>
                     <button
                       onClick={() => {
-                        combo.action();
+                        if (!combo.food) {
+                          setFeedback("Food catalog is empty.");
+                          return;
+                        }
+                        logFoodItem(combo.food, combo.grams, "raw", "ai_nlp");
                         setFeedback(`Applied ${combo.title} to today's fuel log.`);
                       }}
                       className="rounded-lg border border-signal-protein/30 bg-signal-protein/10 px-3 py-1.5 text-xs text-signal-protein hover:bg-signal-protein/20"
@@ -212,6 +226,11 @@ export function CommandBarModal() {
                     </button>
                   </div>
                 ))}
+                {feedback && (
+                  <div className="rounded-xl border border-signal-optimal/30 bg-signal-optimal/10 px-3 py-2 text-xs text-signal-optimal">
+                    {feedback}
+                  </div>
+                )}
               </div>
             )}
 

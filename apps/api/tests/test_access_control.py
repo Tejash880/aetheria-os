@@ -12,6 +12,8 @@ from app.core.config import get_settings
 from app.core.database import get_session
 from app.main import _RATE_BUCKETS, app
 from app.models import Exercise, Food, User, WorkoutSession
+from app.services.billing import MockBillingAdapter
+from app.services.seed_demo import seed_demo_workspace
 
 
 @pytest.fixture
@@ -37,8 +39,10 @@ async def client(db_session: AsyncSession):
     app.dependency_overrides.clear()
 
 
-async def test_auth_validation_and_token_verification(client: AsyncClient):
-    assert (await client.get("/api/auth/me")).status_code == 401
+async def test_auth_validation_and_token_verification(client: AsyncClient, db_session: AsyncSession):
+    unauth = await client.get("/api/auth/me")
+    assert unauth.status_code == 401
+    assert unauth.headers.get("www-authenticate") == "Bearer"
     assert (await client.get("/api/nutrition/micros/radar")).status_code == 401
 
     short_pw = await client.post(
@@ -46,6 +50,13 @@ async def test_auth_validation_and_token_verification(client: AsyncClient):
         json={"email": "short@aetheria.app", "password": "123", "full_name": "Short"},
     )
     assert short_pw.status_code == 422
+
+    # Multi-byte UTF-8 password exceeding bcrypt 72-byte limit must return 422, not 500
+    long_utf8_pw = await client.post(
+        "/api/auth/register",
+        json={"email": "utf8@aetheria.app", "password": "🔥" * 20, "full_name": "Unicode"},
+    )
+    assert long_utf8_pw.status_code == 422
 
     bad_sig = jwt.encode({"sub": str(uuid4()), "iss": "aetheria-os"}, "invalid-key", algorithm="HS256")
     assert (await client.get("/api/auth/me", headers={"Authorization": f"Bearer {bad_sig}"})).status_code == 401
@@ -64,6 +75,16 @@ async def test_auth_validation_and_token_verification(client: AsyncClient):
         json={"email": "user@aetheria.app", "password": "ValidPassword123!", "full_name": "Two"},
     )
     assert r2.status_code == 409
+
+    # Deactivated user must not be able to log in
+    user = (await db_session.execute(select(User).where(User.email == "user@aetheria.app"))).scalar_one()
+    user.is_active = False
+    await db_session.commit()
+    inactive_login = await client.post(
+        "/api/auth/login",
+        json={"email": "user@aetheria.app", "password": "ValidPassword123!"},
+    )
+    assert inactive_login.status_code == 401
 
 
 async def test_tenant_isolation_on_sessions_and_prs(client: AsyncClient, db_session: AsyncSession):
@@ -89,10 +110,26 @@ async def test_tenant_isolation_on_sessions_and_prs(client: AsyncClient, db_sess
     db_session.add_all([ws_a, ws_b])
     await db_session.commit()
 
+    # Warmup set must never count as PR or poison the working-set PR baseline
+    warmup_set = await client.post(
+        "/api/training/sets",
+        headers=a_headers,
+        json={
+            "session_id": str(ws_a.id),
+            "exercise_id": str(ex.id),
+            "set_number": 1,
+            "set_type": "warmup",
+            "weight_kg": 250,
+            "reps": 5,
+        },
+    )
+    assert warmup_set.status_code == 200
+    assert warmup_set.json()["is_pr"] is False
+
     a_set = await client.post(
         "/api/training/sets",
         headers=a_headers,
-        json={"session_id": str(ws_a.id), "exercise_id": str(ex.id), "set_number": 1, "weight_kg": 200, "reps": 5},
+        json={"session_id": str(ws_a.id), "exercise_id": str(ex.id), "set_number": 2, "weight_kg": 200, "reps": 5},
     )
     assert a_set.status_code == 200
     assert a_set.json()["is_pr"] is True
@@ -100,7 +137,7 @@ async def test_tenant_isolation_on_sessions_and_prs(client: AsyncClient, db_sess
     cross_tenant = await client.post(
         "/api/training/sets",
         headers=b_headers,
-        json={"session_id": str(ws_a.id), "exercise_id": str(ex.id), "set_number": 2, "weight_kg": 100, "reps": 5},
+        json={"session_id": str(ws_a.id), "exercise_id": str(ex.id), "set_number": 3, "weight_kg": 100, "reps": 5},
     )
     assert cross_tenant.status_code == 404
 
@@ -124,6 +161,11 @@ async def test_webhook_auth_input_bounds_and_headers(client: AsyncClient, db_ses
     assert me_resp.headers["X-Content-Type-Options"] == "nosniff"
     assert me_resp.headers["X-Frame-Options"] == "DENY"
     assert me_resp.headers["Cache-Control"] == "no-store"
+
+    # MockBillingAdapter must reject invalid/missing signatures
+    adapter = MockBillingAdapter()
+    assert adapter.verify_webhook(b'{"event":"test"}', "") is False
+    assert adapter.verify_webhook(b'{"event":"test"}', "invalid-sig") is False
 
     bad_rc = await client.post(
         "/api/billing/webhooks/revenuecat",
@@ -150,7 +192,36 @@ async def test_webhook_auth_input_bounds_and_headers(client: AsyncClient, db_ses
     )
     assert long_prompt.status_code == 422
 
+    # Vegan macro solver must never recommend dairy items
+    sec_user = (await db_session.execute(select(User).where(User.email == "sec@aetheria.app"))).scalar_one()
+    sec_user.dietary_mode = "vegan"
+    await db_session.commit()
+
+    vegan_solve = await client.post(
+        "/api/ai/macro-solver",
+        headers=headers,
+        json={
+            "remaining_kcal": 420,
+            "remaining_protein_g": 45,
+            "remaining_carbs_g": 30,
+            "remaining_fats_g": 12,
+        },
+    )
+    assert vegan_solve.status_code == 200
+    vegan_text = str(vegan_solve.json()).lower()
+    assert "paneer" not in vegan_text
+    assert "curd" not in vegan_text
+    assert "whey" not in vegan_text
+
+    # Demo seed must be idempotent across repeated invocations
+    s1 = await seed_demo_workspace(db_session, sec_user)
+    s2 = await seed_demo_workspace(db_session, sec_user)
+    assert s1["already_seeded"] is False
+    assert s2["already_seeded"] is True
+    assert s1["seeded_days"] == 14
+    assert s2["seeded_days"] == 14
+
     settings = get_settings()
     body = b'{"event":"subscription.active"}'
     sig = hmac.new(settings.web_mor_webhook_secret.encode("utf-8"), body, hashlib.sha256).hexdigest()
-    assert len(sig) == 64
+    assert adapter.verify_webhook(body, sig) is True

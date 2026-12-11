@@ -2,8 +2,8 @@ from datetime import date
 from typing import Optional
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel, Field
+from fastapi import APIRouter, Depends, HTTPException, status
+from pydantic import BaseModel, Field, field_validator
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlmodel import select
 
@@ -23,6 +23,7 @@ from app.models import (
     MealSlot,
     SupplementLog,
     SupplementStack,
+    SupplementTiming,
     User,
     WeightState,
 )
@@ -49,12 +50,28 @@ class CreateDayPresetRequest(BaseModel):
     description: Optional[str] = Field(default=None, max_length=255)
     dietary_mode: str = Field(default="non_veg", max_length=32)
 
+    @field_validator("name")
+    @classmethod
+    def strip_name(cls, v: str) -> str:
+        cleaned = v.strip()
+        if not cleaned:
+            raise ValueError("Preset name cannot be blank")
+        return cleaned
+
+
+class CreateSupplementRequest(BaseModel):
+    name: str = Field(min_length=1, max_length=120)
+    timing_bucket: SupplementTiming = SupplementTiming.WITH_MEAL
+    dosage_label: str = Field(min_length=1, max_length=64)
+    micros_payload_json: dict[str, float] = Field(default_factory=dict)
+
 
 @router.get("/foods")
 async def list_foods(q: str = "", session: AsyncSession = Depends(get_session)):
     stmt = select(Food)
     if q:
-        stmt = stmt.where(Food.name.ilike(f"%{q[:80]}%"))
+        safe_q = q[:80].replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+        stmt = stmt.where(Food.name.ilike(f"%{safe_q}%", escape="\\"))
     rows = (await session.execute(stmt.limit(50))).scalars().all()
     return rows
 
@@ -110,7 +127,7 @@ async def create_day_preset(
 
     preset = DayPreset(
         user_id=user.id,
-        name=payload.name.strip(),
+        name=payload.name,
         description=payload.description,
         dietary_mode=payload.dietary_mode,
     )
@@ -118,6 +135,83 @@ async def create_day_preset(
     await session.commit()
     await session.refresh(preset)
     return preset
+
+
+@router.get("/supplements")
+async def list_supplements(
+    user: User = Depends(get_current_user),
+    session: AsyncSession = Depends(get_session),
+):
+    rows = (
+        await session.execute(
+            select(SupplementStack).where(
+                SupplementStack.user_id == user.id,
+                SupplementStack.is_active == True,  # noqa: E712
+            )
+        )
+    ).scalars().all()
+    return rows
+
+
+@router.post("/supplements", status_code=status.HTTP_201_CREATED)
+async def create_supplement(
+    payload: CreateSupplementRequest,
+    user: User = Depends(get_current_user),
+    session: AsyncSession = Depends(get_session),
+):
+    supp = SupplementStack(
+        user_id=user.id,
+        name=payload.name.strip(),
+        timing_bucket=payload.timing_bucket,
+        dosage_label=payload.dosage_label.strip(),
+        micros_payload_json=payload.micros_payload_json,
+    )
+    session.add(supp)
+    await session.commit()
+    await session.refresh(supp)
+    return supp
+
+
+@router.post("/supplements/{supplement_id}/toggle")
+async def toggle_supplement_today(
+    supplement_id: UUID,
+    target_date: Optional[date] = None,
+    user: User = Depends(get_current_user),
+    session: AsyncSession = Depends(get_session),
+):
+    supp = (
+        await session.execute(
+            select(SupplementStack).where(
+                SupplementStack.id == supplement_id,
+                SupplementStack.user_id == user.id,
+            )
+        )
+    ).scalar_one_or_none()
+    if not supp:
+        raise HTTPException(status_code=404, detail="Supplement not found")
+
+    day = target_date or date.today()
+    existing = (
+        await session.execute(
+            select(SupplementLog).where(
+                SupplementLog.user_id == user.id,
+                SupplementLog.supplement_id == supplement_id,
+                SupplementLog.logged_date == day,
+            )
+        )
+    ).scalar_one_or_none()
+
+    if existing:
+        existing.taken = not existing.taken
+        session.add(existing)
+        taken = existing.taken
+    else:
+        log = SupplementLog(user_id=user.id, supplement_id=supplement_id, logged_date=day, taken=True)
+        session.add(log)
+        taken = True
+
+    await session.commit()
+    return {"supplement_id": str(supplement_id), "date": day.isoformat(), "taken": taken}
 
 
 @router.get("/micros/radar")
@@ -157,9 +251,18 @@ async def get_micronutrient_radar(
     if supp_logs:
         supp_ids = [sl.supplement_id for sl in supp_logs]
         supps = (
-            await session.execute(select(SupplementStack).where(SupplementStack.id.in_(supp_ids)))
+            await session.execute(
+                select(SupplementStack).where(
+                    SupplementStack.id.in_(supp_ids),
+                    SupplementStack.user_id == user.id,
+                )
+            )
         ).scalars().all()
-        for s in supps:
+        supp_by_id = {s.id: s for s in supps}
+        for sl in supp_logs:
+            s = supp_by_id.get(sl.supplement_id)
+            if not s:
+                continue
             for k, val in s.micros_payload_json.items():
                 if k in totals:
                     totals[k] += float(val)

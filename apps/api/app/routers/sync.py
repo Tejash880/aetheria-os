@@ -14,7 +14,6 @@ from app.models import User
 
 router = APIRouter(prefix="/api/sync", tags=["sync"])
 
-# Strictly tenant-isolated WebSocket connection registry keyed by user_id
 _USER_CONNECTIONS: dict[str, set[WebSocket]] = defaultdict(set)
 
 
@@ -71,11 +70,21 @@ async def sync_websocket(
     _USER_CONNECTIONS[user_id].add(websocket)
     try:
         while True:
-            data = await websocket.receive_json()
+            try:
+                data = await websocket.receive_json()
+            except ValueError:
+                await websocket.send_json({"error": "Invalid JSON frame"})
+                continue
+
             for conn in list(_USER_CONNECTIONS[user_id]):
                 if conn is not websocket:
-                    await conn.send_json({"user_id": user_id, "event": data})
+                    try:
+                        await conn.send_json({"user_id": user_id, "event": data})
+                    except Exception:
+                        _USER_CONNECTIONS[user_id].discard(conn)
     except WebSocketDisconnect:
+        pass
+    finally:
         _USER_CONNECTIONS[user_id].discard(websocket)
         if not _USER_CONNECTIONS[user_id]:
             _USER_CONNECTIONS.pop(user_id, None)

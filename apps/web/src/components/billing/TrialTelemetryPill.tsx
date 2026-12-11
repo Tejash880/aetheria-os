@@ -115,7 +115,15 @@ export function ProGate({
 
   return (
     <div className="relative overflow-hidden rounded-2xl border border-hairline">
-      <div className="pointer-events-none select-none opacity-25 blur-[3px]">{children}</div>
+      <div
+        aria-hidden="true"
+        ref={(el) => {
+          if (el) el.setAttribute("inert", "");
+        }}
+        className="pointer-events-none select-none opacity-25 blur-[3px]"
+      >
+        {children}
+      </div>
       <div className="obsidian-glass-lock absolute inset-0 flex flex-col items-center justify-center p-6 text-center">
         <div className="mb-2 flex h-10 w-10 items-center justify-center rounded-full border border-hairline-strong bg-obsidian-elevated text-signal-protein">
           <Lock className="h-4 w-4" />

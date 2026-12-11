@@ -87,6 +87,30 @@ export function ShellHeader() {
           <TrialTelemetryPill />
         </div>
       </div>
+
+      {/* Responsive mobile route bar (<768px) */}
+      <nav
+        aria-label="Mobile navigation"
+        className="flex items-center justify-around border-t border-hairline px-2 py-1.5 md:hidden"
+      >
+        {NAV_LINKS.map((item) => {
+          const active = pathname === item.href;
+          return (
+            <Link
+              key={item.href}
+              href={item.href}
+              className={`flex items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-medium transition ${
+                active
+                  ? "bg-white/10 text-white"
+                  : "text-obsidian-muted hover:text-white"
+              }`}
+            >
+              <item.icon className="h-3.5 w-3.5" />
+              <span>{item.label}</span>
+            </Link>
+          );
+        })}
+      </nav>
     </header>
   );
 }

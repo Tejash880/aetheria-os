@@ -21,14 +21,28 @@ export interface PoseTelemetryFrame {
   repIncremented: boolean;
 }
 
+function isLandmarkValid(pt: Landmark3D | undefined): pt is Landmark3D {
+  return (
+    Boolean(pt) &&
+    Number.isFinite(pt!.x) &&
+    Number.isFinite(pt!.y) &&
+    Number.isFinite(pt!.z)
+  );
+}
+
+function isInFrame(pt: Landmark3D): boolean {
+  return pt.x > 0.03 && pt.x < 0.97 && pt.y > 0.05 && pt.y < 0.97;
+}
+
 export function computeJointAngleDeg(a: Landmark3D, b: Landmark3D, c: Landmark3D): number {
+  if (!isLandmarkValid(a) || !isLandmarkValid(b) || !isLandmarkValid(c)) return 0;
   const baX = a.x - b.x;
   const baY = a.y - b.y;
   const bcX = c.x - b.x;
   const bcY = c.y - b.y;
   const dot = baX * bcX + baY * bcY;
   const mag = Math.hypot(baX, baY) * Math.hypot(bcX, bcY);
-  if (mag === 0) return 0;
+  if (!Number.isFinite(mag) || mag === 0) return 0;
   const cos = Math.max(-1, Math.min(1, dot / mag));
   return Math.round((Math.acos(cos) * 180) / Math.PI);
 }
@@ -46,11 +60,29 @@ export function evaluateFormFrame(
         ? [11, 13, 15]
         : [11, 23, 25];
 
-  const a = landmarks[iA];
-  const b = landmarks[iB];
-  const c = landmarks[iC];
-  const confidence = Math.min(a?.visibility ?? 0.9, b?.visibility ?? 0.9, c?.visibility ?? 0.9);
-  const framingOk = confidence >= 0.65 && a.y > 0.05 && c.y < 0.97;
+  const a = landmarks?.[iA];
+  const b = landmarks?.[iB];
+  const c = landmarks?.[iC];
+
+  if (!isLandmarkValid(a) || !isLandmarkValid(b) || !isLandmarkValid(c)) {
+    return {
+      nextPhase: prevPhase,
+      frame: {
+        angleDeg: 0,
+        confidence: 0,
+        framingOk: false,
+        cue: "Step back slightly — full joint chain required before cues activate",
+        cueLevel: "neutral",
+        repIncremented: false,
+      },
+    };
+  }
+
+  const visA = Number.isFinite(a.visibility) ? (a.visibility as number) : 0;
+  const visB = Number.isFinite(b.visibility) ? (b.visibility as number) : 0;
+  const visC = Number.isFinite(c.visibility) ? (c.visibility as number) : 0;
+  const confidence = Math.max(0, Math.min(1, Math.min(visA, visB, visC)));
+  const framingOk = confidence >= 0.65 && isInFrame(a) && isInFrame(b) && isInFrame(c);
 
   if (!framingOk) {
     return {

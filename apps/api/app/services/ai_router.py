@@ -12,11 +12,6 @@ settings = get_settings()
 
 
 class MultimodalAIRouter:
-    """
-    Modular Multimodal AI Router supporting Gemini / OpenAI Vision + Structured JSON outputs,
-    with a deterministic local parser fallback so portfolio/demo environments run without API keys.
-    """
-
     async def _call_gemini_json(self, prompt: str, image_b64: str | None = None) -> dict[str, Any] | None:
         if not settings.gemini_api_key:
             return None
@@ -41,7 +36,6 @@ class MultimodalAIRouter:
             return json.loads(text)
 
     async def parse_natural_language_log(self, text: str) -> dict[str, Any]:
-        """Parses messy natural language for BOTH food and workout sets."""
         prompt = (
             "Parse the user log into JSON with keys `intent` ('food'|'workout'|'mixed'), "
             "`foods` (list of {name, quantity_g, weight_state}), and "
@@ -52,7 +46,6 @@ class MultimodalAIRouter:
         if live:
             return live
 
-        # Deterministic offline parser for instant zero-key demo
         lowered = text.lower()
         workout_matches = re.findall(r"(\d+(?:\.\d+)?)\s*(?:kg|lb)?\s*[x×]\s*(\d+)", lowered)
         foods: list[dict[str, Any]] = []
@@ -95,11 +88,7 @@ class MultimodalAIRouter:
         intent = "mixed" if foods and workouts else ("workout" if workouts else "food")
         return {"intent": intent, "foods": foods, "workouts": workouts, "provider": "deterministic_fallback"}
 
-    async def scan_vision_meal_or_label(
-        self,
-        image_b64: str,
-        mode: str = "meal",
-    ) -> dict[str, Any]:
+    async def scan_vision_meal_or_label(self, image_b64: str, mode: str = "meal") -> dict[str, Any]:
         prompt = (
             f"Analyze this {mode} image. Return JSON with `mode`, `items` "
             "(each with name, estimated_g, kcal, protein_g, carbs_g, fats_g, confidence)."
@@ -157,34 +146,69 @@ class MultimodalAIRouter:
         remaining_fats_g: float,
         dietary_mode: str = "non_veg",
     ) -> list[dict[str, Any]]:
-        is_veg = dietary_mode in ("veg", "vegan")
-        protein_source = "Low-Fat Paneer Bhurji (150g)" if is_veg else "Air-Fried Chicken Breast (160g raw)"
+        mode = dietary_mode.lower()
+        if mode == "vegan":
+            return [
+                {
+                    "title": "Plant Precision Lean Closeout",
+                    "fit_score": 96,
+                    "items": [
+                        {"name": "Firm Tofu Bhurji (200g)", "quantity_g": 200, "protein_g": 30, "carbs_g": 5, "fats_g": 10, "kcal": 230},
+                        {"name": "Pea Protein Isolate (1 scoop)", "quantity_g": 32, "protein_g": 25, "carbs_g": 2, "fats_g": 2, "kcal": 126},
+                    ],
+                    "delta_summary": f"100% plant-based; covers {min(100, round(55 / max(remaining_protein_g, 1) * 100))}% of remaining protein.",
+                },
+                {
+                    "title": "Post-Workout Plant Glycogen Refill",
+                    "fit_score": 93,
+                    "items": [
+                        {"name": "Pea Protein Isolate (1.5 scoops)", "quantity_g": 48, "protein_g": 37, "carbs_g": 3, "fats_g": 3, "kcal": 187},
+                        {"name": "Steamed White Rice + Toor Dal", "quantity_g": 240, "protein_g": 11, "carbs_g": 58, "fats_g": 2, "kcal": 294},
+                    ],
+                    "delta_summary": f"Targets {round(remaining_carbs_g)}g carb deficit within {round(remaining_kcal)} kcal budget.",
+                },
+                {
+                    "title": "Night Recovery & Magnesium Micro-Boost",
+                    "fit_score": 90,
+                    "items": [
+                        {"name": "Roasted Pumpkin Seeds + Soy Milk", "quantity_g": 240, "protein_g": 19, "carbs_g": 8, "fats_g": 14, "kcal": 234},
+                    ],
+                    "delta_summary": f"Adds +168mg Magnesium while keeping fats within {round(remaining_fats_g)}g cap.",
+                },
+            ]
+
+        is_veg = mode == "veg"
+        primary_item = (
+            {"name": "Low-Fat Paneer Bhurji (150g)", "quantity_g": 150, "protein_g": 31.5, "carbs_g": 6.3, "fats_g": 13.8, "kcal": 277.5}
+            if is_veg
+            else {"name": "Air-Fried Chicken Breast (160g raw)", "quantity_g": 160, "protein_g": 36.0, "carbs_g": 0.0, "fats_g": 4.2, "kcal": 192.0}
+        )
         return [
             {
                 "title": "Precision Lean Closeout",
                 "fit_score": 97,
                 "items": [
-                    {"name": protein_source, "quantity_g": 160, "protein_g": 38, "carbs_g": 4, "fats_g": 5, "kcal": 215},
-                    {"name": "Greek Curd / Dahi (200g)", "quantity_g": 200, "protein_g": 14, "carbs_g": 9, "fats_g": 4, "kcal": 128},
+                    primary_item,
+                    {"name": "Greek Curd / Dahi (200g)", "quantity_g": 200, "protein_g": 14.0, "carbs_g": 9.0, "fats_g": 4.0, "kcal": 128.0},
                 ],
-                "delta_summary": f"Covers {min(100, round(52 / max(remaining_protein_g, 1) * 100))}% of remaining protein.",
+                "delta_summary": f"Covers {min(100, round((primary_item['protein_g'] + 14) / max(remaining_protein_g, 1) * 100))}% of remaining protein.",
             },
             {
                 "title": "Post-Workout Glycogen Refill",
                 "fit_score": 93,
                 "items": [
-                    {"name": "Whey Isolate (1.5 scoops)", "quantity_g": 48, "protein_g": 40, "carbs_g": 2, "fats_g": 1, "kcal": 177},
-                    {"name": "Steamed White Rice + Dal", "quantity_g": 240, "protein_g": 11, "carbs_g": 58, "fats_g": 2, "kcal": 294},
+                    {"name": "Whey Isolate (1.5 scoops)", "quantity_g": 48, "protein_g": 40.0, "carbs_g": 2.0, "fats_g": 1.0, "kcal": 177.0},
+                    {"name": "Steamed White Rice + Dal", "quantity_g": 240, "protein_g": 11.0, "carbs_g": 58.0, "fats_g": 2.0, "kcal": 294.0},
                 ],
-                "delta_summary": f"Targets {round(remaining_carbs_g)}g carb deficit with low digestive drag.",
+                "delta_summary": f"Targets {round(remaining_carbs_g)}g carb deficit within {round(remaining_kcal)} kcal budget.",
             },
             {
                 "title": "Night Recovery & Magnesium Micro-Boost",
                 "fit_score": 90,
                 "items": [
-                    {"name": "Roasted Pumpkin Seeds + Whey", "quantity_g": 60, "protein_g": 34, "carbs_g": 6, "fats_g": 12, "kcal": 268},
+                    {"name": "Roasted Pumpkin Seeds + Whey", "quantity_g": 60, "protein_g": 34.0, "carbs_g": 6.0, "fats_g": 12.0, "kcal": 268.0},
                 ],
-                "delta_summary": "Adds +168mg Magnesium and +2.2mg Zinc before sleep.",
+                "delta_summary": f"Adds +168mg Magnesium while respecting {round(remaining_fats_g)}g remaining fat.",
             },
         ]
 
