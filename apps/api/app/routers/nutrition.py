@@ -1,0 +1,181 @@
+from datetime import date
+from typing import Optional
+from uuid import UUID
+
+from fastapi import APIRouter, Depends, HTTPException
+from pydantic import BaseModel
+from sqlalchemy.ext.asyncio import AsyncSession
+from sqlmodel import select
+
+from app.core.database import get_session
+from app.core.security import get_current_user
+from app.middleware.entitlements import (
+    EffectiveEntitlement,
+    enforce_free_quota,
+    require_entitlement,
+    resolve_entitlement,
+)
+from app.models import (
+    DayPreset,
+    Food,
+    MealItem,
+    MealLog,
+    MealSlot,
+    SupplementLog,
+    SupplementStack,
+    User,
+    WeightState,
+)
+from app.services.formulas import MICRO_KEYS, MICRO_TARGETS, compute_food_portion
+
+router = APIRouter(prefix="/api/nutrition", tags=["nutrition"])
+
+
+class LogMealRequest(BaseModel):
+    food_id: UUID
+    quantity_g: float
+    weight_state: WeightState = WeightState.RAW
+    meal_slot: MealSlot = MealSlot.LUNCH
+    logged_date: Optional[date] = None
+    title: Optional[str] = None
+    energy_score: Optional[int] = None
+    clarity_score: Optional[int] = None
+    digestion_score: Optional[int] = None
+    reflection_tags: list[str] = []
+
+
+class CreateDayPresetRequest(BaseModel):
+    name: str
+    description: Optional[str] = None
+    dietary_mode: str = "non_veg"
+
+
+@router.get("/foods")
+async def list_foods(q: str = "", session: AsyncSession = Depends(get_session)):
+    stmt = select(Food)
+    if q:
+        stmt = stmt.where(Food.name.ilike(f"%{q}%"))
+    rows = (await session.execute(stmt.limit(50))).scalars().all()
+    return rows
+
+
+@router.post("/meals")
+async def log_meal(
+    payload: LogMealRequest,
+    user: User = Depends(get_current_user),
+    session: AsyncSession = Depends(get_session),
+):
+    food = (await session.execute(select(Food).where(Food.id == payload.food_id))).scalar_one_or_none()
+    if not food:
+        raise HTTPException(status_code=404, detail="Food not found")
+
+    calc = compute_food_portion(food, payload.quantity_g, payload.weight_state)
+    meal = MealLog(
+        user_id=user.id,
+        logged_date=payload.logged_date or date.today(),
+        meal_slot=payload.meal_slot,
+        title=payload.title or food.name,
+        energy_score=payload.energy_score,
+        clarity_score=payload.clarity_score,
+        digestion_score=payload.digestion_score,
+        reflection_tags=payload.reflection_tags,
+    )
+    session.add(meal)
+    await session.flush()
+
+    item = MealItem(
+        meal_log_id=meal.id,
+        food_id=food.id,
+        weight_state=payload.weight_state,
+        quantity_g=payload.quantity_g,
+        computed_kcal=float(calc["kcal"]),
+        computed_protein_g=float(calc["protein_g"]),
+        computed_carbs_g=float(calc["carbs_g"]),
+        computed_fats_g=float(calc["fats_g"]),
+        computed_micros_json=dict(calc["micros"]),  # type: ignore[arg-type]
+    )
+    session.add(item)
+    await session.commit()
+    return {"meal_id": str(meal.id), "computed": calc}
+
+
+@router.post("/presets")
+async def create_day_preset(
+    payload: CreateDayPresetRequest,
+    user: User = Depends(get_current_user),
+    session: AsyncSession = Depends(get_session),
+):
+    _, ent = await resolve_entitlement(session, user)
+    await enforce_free_quota(session, user, ent, "day_presets")
+
+    preset = DayPreset(
+        user_id=user.id,
+        name=payload.name,
+        description=payload.description,
+        dietary_mode=payload.dietary_mode,
+    )
+    session.add(preset)
+    await session.commit()
+    await session.refresh(preset)
+    return preset
+
+
+@router.get("/micros/radar")
+async def get_micronutrient_radar(
+    target_date: Optional[date] = None,
+    user: User = Depends(get_current_user),
+    _: EffectiveEntitlement = Depends(require_entitlement("pro", feature_key="micros_radar")),
+    session: AsyncSession = Depends(get_session),
+):
+    """Pro-gated 12-Micronutrient Radar merging food + taken supplements with UL safety alerts."""
+    day = target_date or date.today()
+    totals = {k: 0.0 for k in MICRO_KEYS}
+
+    meals = (
+        await session.execute(
+            select(MealLog).where(MealLog.user_id == user.id, MealLog.logged_date == day)
+        )
+    ).scalars().all()
+    if meals:
+        meal_ids = [m.id for m in meals]
+        items = (
+            await session.execute(select(MealItem).where(MealItem.meal_log_id.in_(meal_ids)))
+        ).scalars().all()
+        for it in items:
+            for k, val in it.computed_micros_json.items():
+                if k in totals:
+                    totals[k] += float(val)
+
+    # Auto-merge taken supplements
+    supp_logs = (
+        await session.execute(
+            select(SupplementLog).where(
+                SupplementLog.user_id == user.id,
+                SupplementLog.logged_date == day,
+                SupplementLog.taken == True,  # noqa: E712
+            )
+        )
+    ).scalars().all()
+    if supp_logs:
+        supp_ids = [sl.supplement_id for sl in supp_logs]
+        supps = (
+            await session.execute(select(SupplementStack).where(SupplementStack.id.in_(supp_ids)))
+        ).scalars().all()
+        for s in supps:
+            for k, val in s.micros_payload_json.items():
+                if k in totals:
+                    totals[k] += float(val)
+
+    radar = []
+    alerts = []
+    for k in MICRO_KEYS:
+        rda = MICRO_TARGETS[k]["rda"] or 1.0
+        ul = MICRO_TARGETS[k]["ul"]
+        val = round(totals[k], 2)
+        pct = round((val / rda) * 100.0, 1)
+        over_ul = bool(ul is not None and val > ul)
+        if over_ul:
+            alerts.append({"nutrient": k, "value": val, "upper_limit": ul})
+        radar.append({"nutrient": k, "value": val, "rda": rda, "pct_rda": pct, "over_ul": over_ul})
+
+    return {"date": day.isoformat(), "radar": radar, "ul_alerts": alerts}
