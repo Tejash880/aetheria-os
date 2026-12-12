@@ -15,10 +15,8 @@ class MultimodalAIRouter:
         api_key = settings.gemini_api_key.strip()
         if not api_key:
             return None
-        url = (
-            "https://generativelanguage.googleapis.com/v1beta/models/"
-            f"gemini-2.0-flash:generateContent?key={api_key}"
-        )
+        model = settings.gemini_model.strip() or "gemini-3.5-flash-lite"
+        url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
         parts: list[dict[str, Any]] = [{"text": prompt}]
         if image_b64:
             parts.append({"inline_data": {"mime_type": "image/jpeg", "data": image_b64}})
@@ -29,14 +27,18 @@ class MultimodalAIRouter:
         }
         try:
             async with httpx.AsyncClient(timeout=20.0) as client:
-                resp = await client.post(url, json=payload)
+                resp = await client.post(
+                    url,
+                    headers={"x-goog-api-key": api_key},
+                    json=payload,
+                )
                 if resp.status_code != 200:
                     return None
                 data = resp.json()
                 text = data["candidates"][0]["content"]["parts"][0]["text"]
                 parsed = json.loads(text)
                 if isinstance(parsed, dict):
-                    parsed.setdefault("provider", "gemini")
+                    parsed.setdefault("provider", f"gemini:{model}")
                 return parsed
         except (httpx.HTTPError, KeyError, IndexError, ValueError):
             return None
@@ -76,7 +78,7 @@ class MultimodalAIRouter:
                 text = data["choices"][0]["message"]["content"]
                 parsed = json.loads(text)
                 if isinstance(parsed, dict):
-                    parsed.setdefault("provider", "openai")
+                    parsed.setdefault("provider", "openai:gpt-4o-mini")
                 return parsed
         except (httpx.HTTPError, KeyError, IndexError, ValueError):
             return None
